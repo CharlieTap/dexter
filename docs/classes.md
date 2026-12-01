@@ -43,8 +43,8 @@ verifier expects.
 
 ## Fields and static initializers
 
-`addStaticField` adds a static field. Its value starts as zero or null; set it in the static
-initializer:
+`addStaticField` adds a static field and `addInstanceField` an instance field. Either value
+starts as zero or null; set a static field in the static initializer:
 
 ```kotlin
 val greeting = DexField(owner, "GREETING", DexType.String)
@@ -57,5 +57,16 @@ init.returnVoid()
 init.finish()
 ```
 
-Dexter can read and write instance fields of existing classes with `getField` and `putField`,
-but doesn't define instance fields itself.
+Instance fields are read and written with `getField` and `putField`, usually from a
+constructor:
+
+```kotlin
+val side = DexField(square, "side", DexType.Int)
+squareClass.addInstanceField(side, MemberAccess.Private.final())
+
+val constructor = squareClass.beginConstructor(DexConstructor(square, DexType.Int), registerCount = 2)
+constructor.invokeConstructor(DexConstructor(DexType.Object), constructor.self)
+constructor.putField(constructor.parameter(0), constructor.self, side)
+constructor.returnVoid()
+constructor.finish()
+```

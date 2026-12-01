@@ -1,5 +1,6 @@
 package io.github.charlietap.dexter
 
+import app.cash.burst.Burst
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -10,6 +11,7 @@ import kotlin.test.assertTrue
 private val M = DexMethod(T, "m", DexType.Void)
 private val N = DexMethod(T, "n", DexType.Void)
 
+@Burst
 class BuilderTest {
 
     private val empty = Dexter().assemble { addClass(T, DexType.Object) }
@@ -106,12 +108,106 @@ class BuilderTest {
     }
 
     @Test
-    fun `a method's own limit counts its payloads`() {
+    fun `a method's own limit counts its payloads from the instruction that needs them`() {
         val file = Dexter().beginFile()
         val code = file.addClass(T, DexType.Object).beginStaticMethod(M, 1, maxCodeUnits = 9)
         val target = code.boundLabel()
         code.packedSwitch(v(0), code.labelTable(0, 1, target))
-        code.returnVoid()
+
+        assertFailsWith<DexterMethodTooLargeException> { code.returnVoid() }
+        assertContentEquals(empty, file.finish())
+    }
+
+    @Test
+    fun `a switch whose payload passes the limit is aborted at the switch`(
+        packed: Boolean,
+    ) {
+        val file = Dexter().beginFile()
+        val code = file.addClass(T, DexType.Object).beginStaticMethod(M, 1, maxCodeUnits = 5)
+        val target = code.boundLabel()
+        val cases = SwitchCases().apply {
+            case(0, target)
+            case(100_000, target)
+        }
+
+        assertFailsWith<DexterMethodTooLargeException> {
+            if (packed) code.packedSwitch(v(0), code.labelTable(0, 1, target)) else code.switch(v(0), cases)
+        }
+        assertFalse(code.isOpen)
+        assertContentEquals(empty, file.finish())
+    }
+
+    @Test
+    fun `array data whose payload passes the limit is aborted at the fill`() {
+        val file = Dexter().beginFile()
+        val code = file.addClass(T, DexType.Object).beginStaticMethod(M, 1, maxCodeUnits = 100)
+
+        assertFailsWith<DexterMethodTooLargeException> { code.fillArrayData(v(0), IntArray(100)) }
+        assertFalse(code.isOpen)
+        assertContentEquals(empty, file.finish())
+    }
+
+    enum class PayloadBody(
+        val write: CodeEmitter.() -> Unit,
+    ) {
+        PACKED_SWITCH({
+            packedSwitch(v(0), labelTable(0, 1, boundLabel()))
+            returnVoid()
+        }),
+        SPARSE_SWITCH({
+            val target = boundLabel()
+            switch(
+                v(0),
+                SwitchCases().apply {
+                    case(0, target)
+                    case(100_000, target)
+                },
+            )
+            returnVoid()
+        }),
+        ARRAY_DATA({
+            fillArrayData(v(0), intArrayOf(1, 2, 3))
+            returnVoid()
+        }),
+    }
+
+    private fun finalSize(
+        body: PayloadBody,
+        maxCodeUnits: Int,
+    ): Int {
+        val bytes = Dexter().assemble {
+            val code = addClass(T, DexType.Object).beginStaticMethod(M, 1, maxCodeUnits = maxCodeUnits)
+            code.apply(body.write)
+            code.finish()
+        }
+        return DexReader(bytes).method(M.toString()).insns.size
+    }
+
+    @Test
+    fun `a method at its limit with its payloads is kept`(
+        body: PayloadBody,
+    ) {
+        val size = finalSize(body, Int.MAX_VALUE)
+
+        assertEquals(size, finalSize(body, size))
+    }
+
+    @Test
+    fun `a method one unit over its limit with its payloads is rejected`(
+        body: PayloadBody,
+    ) {
+        val size = finalSize(body, Int.MAX_VALUE)
+
+        assertFailsWith<DexterMethodTooLargeException> { finalSize(body, size - 1) }
+    }
+
+    @Test
+    fun `payload alignment that passes the limit is found by finish`() {
+        val file = Dexter().beginFile()
+        val code = file.addClass(T, DexType.Object).beginStaticMethod(M, 1, maxCodeUnits = 11)
+        val target = code.boundLabel()
+        code.packedSwitch(v(0), code.labelTable(0, 1, target))
+        repeat(2) { code.returnVoid() }
 
         assertFailsWith<DexterMethodTooLargeException> { code.finish() }
         assertContentEquals(empty, file.finish())

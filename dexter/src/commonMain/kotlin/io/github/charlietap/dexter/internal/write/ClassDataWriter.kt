@@ -8,7 +8,7 @@ internal class ClassDataWriter(
     private val out: ByteSink,
 ) {
 
-    private val listSizes = IntArray(3)
+    private val listSizes = IntArray(ClassTable.LIST_COUNT)
     private var finalIndex = IntArray(64)
     private var members = IntArray(64)
     private var position = IntArray(16)
@@ -54,7 +54,7 @@ internal class ClassDataWriter(
         finalIndex = finalIndex.atLeast(count)
         position = position.atLeast(classes.count)
         for (rank in 0 until classes.count) position[classOrder[rank]] = rank
-        val buckets = classes.count * 3
+        val buckets = classes.count * ClassTable.LIST_COUNT
         starts = starts.atLeast(buckets + 1)
         starts.fill(0, 0, buckets + 1)
         fieldMember = fieldMember.atLeast(layout.fieldCount)
@@ -65,7 +65,7 @@ internal class ClassDataWriter(
         val memberIndex = classes.memberIndex
         for (member in 0 until count) {
             starts[bucket(classes, member) + 1]++
-            if (memberList[member] == ClassTable.LIST_STATIC_FIELDS) {
+            if (ClassTable.isFieldList(memberList[member])) {
                 fieldMember[memberIndex[member]] = member
             } else {
                 methodMember[memberIndex[member]] = member
@@ -93,7 +93,7 @@ internal class ClassDataWriter(
     private fun bucket(
         classes: ClassTable,
         member: Int,
-    ): Int = position[classes.memberClass[member]] * 3 + classes.memberList[member]
+    ): Int = position[classes.memberClass[member]] * ClassTable.LIST_COUNT + classes.memberList[member]
 
     private fun writeClass(
         classes: ClassTable,
@@ -104,7 +104,7 @@ internal class ClassDataWriter(
         listSizes.fill(0)
         for (at in start until end) listSizes[classes.memberList[members[at]]]++
         out.uleb(listSizes[ClassTable.LIST_STATIC_FIELDS])
-        out.uleb(0)
+        out.uleb(listSizes[ClassTable.LIST_INSTANCE_FIELDS])
         out.uleb(listSizes[ClassTable.LIST_DIRECT_METHODS])
         out.uleb(listSizes[ClassTable.LIST_VIRTUAL_METHODS])
         var list = -1
@@ -119,7 +119,7 @@ internal class ClassDataWriter(
             out.uleb(index - previous)
             previous = index
             out.uleb(classes.memberAccess[member])
-            if (list != ClassTable.LIST_STATIC_FIELDS) {
+            if (!ClassTable.isFieldList(list)) {
                 val code = classes.memberCode[member]
                 out.uleb(if (code == ClassTable.NO_CODE) 0 else codeOffsets[code])
             }

@@ -228,6 +228,149 @@ object ExceptionSamples {
     }
 }
 
+internal object FragmentSamples {
+    val SHAPE = ClassType("Lfrag/Shape;")
+    val SQUARE = ClassType("Lfrag/Square;")
+    val BASE = ClassType("Lfrag/Base;")
+    val DERIVED = ClassType("Lfrag/Derived;")
+    val TABLE = ClassType("Lfrag/Table;")
+    val HANDLES = ClassType("Lfrag/Handles;")
+    val LIBRARY = ClassType("Lfrag/Library;")
+
+    val AREA = DexMethod(SHAPE, "area", DexType.Int)
+    val SIDE = DexField(SQUARE, "side", DexType.Int)
+    val EXTRA = DexField(DERIVED, "extra", DexType.Long)
+    val SQUARE_AREA = DexMethod(SQUARE, "area", DexType.Int)
+    val SQUARE_INIT = DexConstructor(SQUARE, DexType.Int)
+    val BASE_INIT = DexConstructor(BASE)
+    val LOOKUP = DexMethod(LIBRARY, "lookup", DexType.Long, DexType.Int, DexType.Long)
+    val COUNTER = DexField(LIBRARY, "counter", DexType.Long)
+    val VALUES = DexField(TABLE, "VALUES", DexType.Int.array())
+    val NAME = DexField(TABLE, "NAME", DexType.String)
+    val CLASSIFY = DexMethod(TABLE, "classify", DexType.Int, DexType.Int)
+    val FIRST = DexMethod(HANDLES, "first", DexType.Object)
+    val INVOKE_EXACT = DexMethod(ClassType("Ljava/lang/invoke/MethodHandle;"), "invokeExact", DexType.Object, DexType.Object.array())
+    val HANDLE_LOOKUP = DexMethodHandle.invokeStatic(LOOKUP)
+    val HANDLE_COUNTER = DexMethodHandle.staticGet(COUNTER)
+
+    val DEFINITIONS: List<DexFile.() -> Unit> = listOf(
+        {
+            val derived = addClass(DERIVED, BASE, sourceFile = "Derived.kt")
+            derived.constructor(DexConstructor(DERIVED), ConstructorAccess.Public, registerCount = 1) {
+                invokeConstructor(BASE_INIT, self)
+                returnVoid()
+            }
+            derived.addInstanceField(EXTRA)
+        },
+        {
+            addInterface(SHAPE).addAbstractMethod(AREA)
+        },
+        {
+            val square = addClass(SQUARE, DexType.Object, SHAPE, sourceFile = "Square.kt")
+            square.addInstanceField(SIDE, MemberAccess.Private.final())
+            square.constructor(SQUARE_INIT, ConstructorAccess.Public, registerCount = 2) {
+                invokeConstructor(Samples.OBJECT_INIT, self)
+                putField(parameter(0), self, SIDE)
+                returnVoid()
+            }
+            square.instanceMethod(SQUARE_AREA, MemberAccess.Public, registerCount = 2) {
+                line(3)
+                getField(v(0), self, SIDE)
+                binary(BinaryOp.MulInt, v(0), v(0), v(0))
+                line(4)
+                returnValue(v(0))
+            }
+            val dropped = square.beginStaticMethod(DexMethod(SQUARE, "dropped", DexType.Void), registerCount = 1)
+            dropped.invokeStatic(DexMethod(ClassType("Lfrag/Gone;"), "never", DexType.Void))
+            dropped.abort()
+        },
+        {
+            val table = addClass(TABLE, DexType.Object)
+            table.addStaticField(VALUES)
+            table.addStaticField(NAME, MemberAccess.Public.final())
+            table.staticInitializer(registerCount = 2) {
+                constString(v(0), "table")
+                putStatic(v(0), NAME)
+                const(v(1), 5)
+                newArray(v(0), v(1), DexType.Int.array())
+                fillArrayData(v(0), intArrayOf(1, 2, 3, 4, 5))
+                putStatic(v(0), VALUES)
+                returnVoid()
+            }
+            table.staticMethod(CLASSIFY, MemberAccess.Public, registerCount = 8) {
+                val value = parameter(0)
+                val small = label()
+                val large = label()
+                val done = label()
+                val arithmetic = handlerLabel()
+                val any = handlerLabel()
+                val start = boundLabel()
+                val cases = SwitchCases()
+                cases.case(-1000, small)
+                cases.case(1_000_000, large)
+                switch(value, cases)
+                packedSwitch(value, labelTable(0, 2, small))
+                newInstance(v(0), SQUARE)
+                invokeConstructor(SQUARE_INIT, v(0), value)
+                invokeVirtual(SQUARE_AREA, v(0))
+                moveResult(v(1))
+                instanceOf(v(2), v(0), SHAPE)
+                checkCast(v(0), SHAPE)
+                constClass(v(3), DERIVED)
+                getStatic(v(4), COUNTER)
+                invokeStatic(LOOKUP, v(1), v(4))
+                moveResult(v(4))
+                constString(v(3), "classified")
+                goto(done)
+                val end = boundLabel()
+                bind(small)
+                const(v(1), 1)
+                goto(done)
+                bind(large)
+                const(v(1), 2)
+                bind(done)
+                returnValue(v(1))
+                bindHandler(arithmetic, v(0))
+                const(v(1), -1)
+                returnValue(v(1))
+                bindHandler(any, v(0))
+                throwValue(v(0))
+                catchRange(start, end, ClassType("Ljava/lang/ArithmeticException;"), arithmetic)
+                catchAllRange(start, end, any)
+            }
+        },
+        {
+            addClass(HANDLES, DexType.Object).staticMethod(FIRST, MemberAccess.Public, registerCount = 2) {
+                constMethodHandle(v(0), HANDLE_COUNTER)
+                constMethodHandle(v(1), HANDLE_LOOKUP)
+                constMethodType(v(1), DexMethodType(DexType.Long, DexType.Int, DexType.Long))
+                invokePolymorphic(INVOKE_EXACT, DexMethodType(DexType.Object), v(0))
+                moveResult(v(0))
+                returnValue(v(0))
+            }
+        },
+        {
+            val base = addClass(BASE, DexType.Object, access = ClassAccess.PublicAbstract)
+            base.constructor(BASE_INIT, ConstructorAccess.Protected, registerCount = 1) {
+                invokeConstructor(Samples.OBJECT_INIT, self)
+                returnVoid()
+            }
+            base.staticMethod(DexMethod(BASE, "handles", DexType.Void), MemberAccess.Public, registerCount = 1) {
+                constMethodHandle(v(0), HANDLE_LOOKUP)
+                constMethodHandle(v(0), DexMethodHandle.invokeStatic(CLASSIFY))
+                returnVoid()
+            }
+        },
+    )
+
+    fun direct(
+        dexter: Dexter = Dexter(),
+    ): ByteArray =
+        dexter.assemble {
+            for (define in DEFINITIONS) define()
+        }
+}
+
 enum class Sample(
     val bytes: () -> ByteArray,
 ) {

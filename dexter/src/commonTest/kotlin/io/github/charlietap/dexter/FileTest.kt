@@ -107,6 +107,28 @@ class FileTest {
     }
 
     @Test
+    fun `instance fields are listed apart from static fields and sorted by index`() {
+        val owner = ClassType("Lchasm/Point;")
+        val x = DexField(owner, "x", DexType.Int)
+        val tag = DexField(owner, "tag", DexType.Object)
+        val origin = DexField(owner, "origin", owner)
+        val reader = DexReader(
+            Dexter().assemble {
+                addClass(owner, DexType.Object).apply {
+                    addInstanceField(x)
+                    addStaticField(origin)
+                    addInstanceField(tag, MemberAccess.Public.final())
+                }
+            },
+        )
+
+        val point = reader.classes.single()
+        assertEquals(listOf("Lchasm/Point;->tag:Ljava/lang/Object;", "Lchasm/Point;->x:I"), point.instanceFields.map { reader.fields[it.index] })
+        assertEquals(listOf("Lchasm/Point;->origin:Lchasm/Point;"), point.staticFields.map { reader.fields[it.index] })
+        assertEquals(listOf(AccessFlags.PUBLIC or AccessFlags.FINAL, AccessFlags.PUBLIC), point.instanceFields.map { it.access })
+    }
+
+    @Test
     fun `direct methods are static private or constructors sorted by index`() {
         val reader = DexReader(Samples.hierarchy())
 

@@ -81,7 +81,17 @@ internal class ArrayDataTable {
     private fun units(
         fill: Int,
     ): Int {
-        val dataUnits = (fills[fill * 4 + 1] * fills[fill * 4 + 2] + 1) / 2
-        return (4 + dataUnits + 1) and 1.inv()
+        return payloadUnits(fills[fill * 4 + 1], fills[fill * 4 + 2]).toInt()
+    }
+
+    companion object {
+
+        fun payloadUnits(
+            width: Int,
+            elements: Int,
+        ): Long {
+            val dataUnits = (width.toLong() * elements + 1) / 2
+            return (4 + dataUnits + 1) and 1L.inv()
+        }
     }
 }

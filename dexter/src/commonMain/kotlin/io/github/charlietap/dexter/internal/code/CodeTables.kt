@@ -1,6 +1,9 @@
 package io.github.charlietap.dexter.internal.code
 
+import io.github.charlietap.dexter.internal.Pools
+import io.github.charlietap.dexter.internal.getU16
 import io.github.charlietap.dexter.internal.grown
+import io.github.charlietap.dexter.internal.putU16
 
 internal class CodeTables {
 
@@ -204,6 +207,119 @@ internal class CodeTables {
         return recordCount++
     }
 
+    fun detach(
+        arena: ByteArray,
+        size: Int,
+    ): DetachedCode {
+        return DetachedCode(
+            bytes = arena.copyOf(size),
+            refs = refs.copyOf(refCount),
+            tries = tries.copyOf(tryCount * 3),
+            handlers = handlers.copyOf(handlerSize),
+            positions = positions.copyOf(positionCount * 2),
+            records = records.copyOf(recordCount * RECORD_SIZE),
+        )
+    }
+
+    fun add(
+        detached: DetachedCode,
+        codeBase: Int,
+        arena: ByteArray,
+        maps: Array<IntArray>,
+    ) {
+
+        val refBase = refCount
+        val tryBase = tryCount
+        val handlerBase = handlerSize
+        val positionBase = positionCount
+        val recordBase = recordCount
+
+        addRefs(detached.refs, codeBase, arena, maps)
+        addTries(detached.tries, handlerBase)
+        addHandlers(detached.handlers, maps[Pools.KIND_TYPE])
+
+        val addedPositions = detached.positions
+        val positionsEnd = positionBase * 2 + addedPositions.size
+        if (positionsEnd > positions.size) positions = positions.grown(positionsEnd)
+        addedPositions.copyInto(positions, positionBase * 2)
+        positionCount = positionsEnd / 2
+
+        val addedRecords = detached.records
+        val recordsEnd = recordBase * RECORD_SIZE + addedRecords.size
+        if (recordsEnd > records.size) records = records.grown(recordsEnd)
+        addedRecords.copyInto(records, recordBase * RECORD_SIZE)
+        recordCount = recordsEnd / RECORD_SIZE
+        for (record in recordBase until recordCount) {
+            val recordAt = record * RECORD_SIZE
+            records[recordAt + R_START] += codeBase
+            records[recordAt + R_REF_START] += refBase
+            records[recordAt + R_REF_END] += refBase
+            records[recordAt + R_TRY_START] += tryBase
+            records[recordAt + R_TRY_END] += tryBase
+            records[recordAt + R_HANDLER_START] += handlerBase
+            records[recordAt + R_HANDLER_END] += handlerBase
+            records[recordAt + R_POSITION_START] += positionBase
+            records[recordAt + R_POSITION_END] += positionBase
+        }
+    }
+
+    private fun addRefs(
+        addedRefs: IntArray,
+        codeBase: Int,
+        arena: ByteArray,
+        maps: Array<IntArray>,
+    ) {
+
+        val refBase = refCount
+        val refsEnd = refBase + addedRefs.size
+        if (refsEnd > refs.size) refs = refs.grown(refsEnd)
+
+        for (index in addedRefs.indices) {
+            val ref = addedRefs[index]
+            val at = codeBase + (ref ushr 3)
+            val kind = ref and 7
+            putU16(arena, at, maps[kind][getU16(arena, at)])
+            refs[refBase + index] = (at shl 3) or kind
+        }
+        refCount = refsEnd
+    }
+
+    private fun addTries(
+        addedTries: IntArray,
+        handlerBase: Int,
+    ) {
+
+        val triesStart = tryCount * 3
+        val triesEnd = triesStart + addedTries.size
+        if (triesEnd > tries.size) tries = tries.grown(triesEnd)
+
+        addedTries.copyInto(tries, triesStart)
+        for (list in triesStart + 2 until triesEnd step 3) tries[list] += handlerBase
+        tryCount = triesEnd / 3
+    }
+
+    private fun addHandlers(
+        addedHandlers: IntArray,
+        typeMap: IntArray,
+    ) {
+
+        val handlerBase = handlerSize
+        val handlersEnd = handlerBase + addedHandlers.size
+        if (handlersEnd > handlers.size) handlers = handlers.grown(handlersEnd)
+
+        addedHandlers.copyInto(handlers, handlerBase)
+        var at = handlerBase
+        while (at < handlersEnd) {
+            val types = handlers[at]
+            for (handler in 0 until types) {
+                val typeAt = at + 2 + handler * 2
+                handlers[typeAt] = typeMap[handlers[typeAt]]
+            }
+            at += 2 + types * 2
+        }
+        handlerSize = handlersEnd
+    }
+
     companion object {
         const val MARK_SIZE = 5
         const val RECORD_SIZE = 15
@@ -224,6 +340,15 @@ internal class CodeTables {
         const val R_VERSION = 14
     }
 }
+
+internal class DetachedCode(
+    val bytes: ByteArray,
+    val refs: IntArray,
+    val tries: IntArray,
+    val handlers: IntArray,
+    val positions: IntArray,
+    val records: IntArray,
+)
 
 private fun IntArray.contentHash(
     from: Int,

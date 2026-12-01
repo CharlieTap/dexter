@@ -97,13 +97,52 @@ internal class Pools(
         strings.truncate(mark[0])
     }
 
+    fun detach(): DetachedPools {
+        return DetachedPools(
+            strings = Array(strings.size) { index -> strings[index] },
+            types = Array(types.size) { index -> types[index] },
+            protos = Array(protos.size) { index -> protos[index] },
+            fields = Array(fields.size) { index -> fields[index] },
+            methods = Array(methods.size) { index -> methods[index] },
+            methodHandles = Array(methodHandles.size) { index -> methodHandles[index] },
+            constStrings = constStrings,
+        )
+    }
+
+    fun resolve(
+        detached: DetachedPools,
+        maps: Array<IntArray>,
+    ) {
+
+        maps[KIND_STRING] = resolve(detached.strings, maps[KIND_STRING], ::string)
+        maps[KIND_TYPE] = resolve(detached.types, maps[KIND_TYPE], ::type)
+        maps[KIND_PROTO] = resolve(detached.protos, maps[KIND_PROTO], ::proto)
+        maps[KIND_FIELD] = resolve(detached.fields, maps[KIND_FIELD], ::field)
+        maps[KIND_METHOD] = resolve(detached.methods, maps[KIND_METHOD], ::method)
+        maps[KIND_METHOD_HANDLE] = resolve(detached.methodHandles, maps[KIND_METHOD_HANDLE], ::methodHandle)
+
+        val usesConstString = constStrings > 0 || detached.constStrings > 0
+        if (usesConstString && strings.size > config.maxStrings) throw stringsFull()
+        constStrings += detached.constStrings
+    }
+
+    private inline fun <T> resolve(
+        entries: Array<T>,
+        scratch: IntArray,
+        intern: (T) -> Int,
+    ): IntArray {
+        val map = scratch.atLeast(entries.size)
+        for (index in entries.indices) map[index] = intern(entries[index])
+        return map
+    }
+
     fun string(
         value: String,
     ): Int {
         val hash = value.hashCode()
         val found = strings.find(value, hash) { stored, wanted -> stored == wanted }
         if (found >= 0) return found
-        if (constStrings > 0 && strings.size >= config.maxStringIds) throw stringsFull()
+        if (constStrings > 0 && strings.size >= config.maxStrings) throw stringsFull()
         return strings.add(value, hash, found)
     }
 
@@ -112,19 +151,26 @@ internal class Pools(
         value: String,
     ): Int {
         val index = string(value)
-        if (strings.size > config.maxStringIds) throw stringsFull()
+        if (strings.size > config.maxStrings) throw stringsFull()
         constStrings++
         return index
     }
 
-    private fun stringsFull(): DexterFileFullException = DexterFileFullException("More than ${config.maxStringIds} strings in a file that uses constString")
+    private fun stringsFull(): DexterFileFullException = DexterFileFullException("More than ${config.maxStrings} strings in a file that uses constString")
+
+    fun findType(
+        type: DexType,
+    ): Int {
+        val found = types.find(type, type.hash) { stored, wanted -> stored.descriptor == wanted.descriptor }
+        return if (found >= 0) found else -1
+    }
 
     fun type(
         type: DexType,
     ): Int {
         val found = types.find(type, type.hash) { stored, wanted -> stored.descriptor == wanted.descriptor }
         if (found >= 0) return found
-        if (types.size >= config.maxTypeIds) throw DexterFileFullException("More than ${config.maxTypeIds} types")
+        if (types.size >= config.maxTypes) throw DexterFileFullException("More than ${config.maxTypes} types")
         val descriptor = string(type.descriptor)
         val index = types.add(type, type.hash, found)
         if (index == typeDescriptor.size) typeDescriptor = typeDescriptor.grown(index + 1)
@@ -149,7 +195,7 @@ internal class Pools(
     ): Int {
         val found = protos.find(proto, proto.hash) { stored, wanted -> stored.matches(wanted) }
         if (found >= 0) return found
-        if (protos.size >= config.maxProtoIds) throw DexterFileFullException("More than ${config.maxProtoIds} prototypes")
+        if (protos.size >= config.maxPrototypes) throw DexterFileFullException("More than ${config.maxPrototypes} prototypes")
         val shorty = string(proto.shorty())
         val returns = type(proto.returns)
         val parameters = proto.parameters
@@ -217,7 +263,7 @@ internal class Pools(
         field: DexField,
         miss: Int,
     ): Int {
-        if (fields.size >= config.maxFieldIds) throw DexterFileFullException("More than ${config.maxFieldIds} fields")
+        if (fields.size >= config.maxFieldReferences) throw DexterFileFullException("More than ${config.maxFieldReferences} fields")
         val owner = type(field.owner)
         val type = type(field.type)
         val name = string(field.name)
@@ -245,7 +291,7 @@ internal class Pools(
         method: DexMethod,
         miss: Int,
     ): Int {
-        if (methods.size >= config.maxMethodIds) throw DexterFileFullException("More than ${config.maxMethodIds} methods")
+        if (methods.size >= config.maxMethodReferences) throw DexterFileFullException("More than ${config.maxMethodReferences} methods")
         val owner = type(method.owner)
         val proto = proto(method.proto)
         val name = string(method.name)
@@ -269,5 +315,17 @@ internal class Pools(
         const val KIND_METHOD = 2
         const val KIND_PROTO = 3
         const val KIND_STRING = 4
+        const val KIND_METHOD_HANDLE = 5
+        const val KIND_COUNT = 6
     }
 }
+
+internal class DetachedPools(
+    val strings: Array<String>,
+    val types: Array<DexType>,
+    val protos: Array<Proto>,
+    val fields: Array<DexField>,
+    val methods: Array<DexMethod>,
+    val methodHandles: Array<DexMethodHandle>,
+    val constStrings: Int,
+)

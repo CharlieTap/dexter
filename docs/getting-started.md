@@ -76,4 +76,5 @@ abort it or carry on.
 A `Dexter` keeps its buffers and symbol tables between files, so writing many files with one
 instance is faster than creating a new one each time. The same input always produces the same
 bytes, whether written by a fresh instance or a reused one. A `Dexter` isn't thread-safe; use
-one per thread.
+it from one thread at a time, and combine the work of several threads with
+[fragments](fragments.md).

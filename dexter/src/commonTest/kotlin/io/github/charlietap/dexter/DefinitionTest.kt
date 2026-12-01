@@ -321,6 +321,22 @@ class DefinitionTest {
     }
 
     @Test
+    fun `id limits outside the format's range are rejected`(
+        limit: IdLimit,
+    ) {
+        assertFailsWith<IllegalArgumentException> { Dexter { limit.set(this, -1) } }
+        assertFailsWith<IllegalArgumentException> { Dexter { limit.set(this, limit.most + 1) } }
+    }
+
+    @Test
+    fun `id limits at the ends of the format's range are accepted`(
+        limit: IdLimit,
+        upperEnd: Boolean,
+    ) {
+        Dexter { limit.set(this, if (upperEnd) limit.most else 0) }
+    }
+
+    @Test
     fun `options are read once`() {
         var options: DexterOptions? = null
         val dexter = Dexter {

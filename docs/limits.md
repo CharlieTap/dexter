@@ -12,7 +12,8 @@ val dexter = Dexter { maxMethodCodeUnits = 10_000 }
 `maxCodeUnits` on a `begin` call sets a lower cap for a single method. Both count switch and
 array payloads and branches widened to their long form. A method over its cap is rolled back
 and `DexterMethodTooLargeException` is thrown as soon as Dexter knows it cannot fit: by the
-instruction that takes it past the cap, or by `finish` once payloads and widened branches are
+instruction that takes it past the cap, counting the payloads of the switches and array data
+written so far, or by `assemble` or `finish` once payload alignment and widened branches are
 counted. Code that may run long can give up early instead of emitting the rest of the method.
 A method that would overflow the file's code first fails with `DexterFileFullException` instead
 (see below):
@@ -33,6 +34,34 @@ try {
 }
 ```
 
+`maxMethodCodeUnits` caps the methods a `Dexter` writes. A method added to a file in a
+[fragment](fragments.md) keeps the cap it was written under.
+
+## Measuring a method
+
+`codeUnits` is the size of the open method so far, in code units, counting the payloads of the
+switches and array data already written. It never exceeds the method's final size, so a
+generator can record it before each of its own instructions, or stop early, without repeating
+Dexter's encoding rules.
+
+`assemble()` gives the method its final encoding without adding it to its class: labels
+resolved, branches widened and payloads placed. `codeUnits` is then the final size. The method
+takes no more code; `finish()` adds it to its class and can no longer fail, and `abort()` drops
+it as usual. `assemble()` throws what `finish()` would, so a method can be measured before it is
+kept:
+
+```kotlin
+val code = classBuilder.beginStaticMethod(method, registerCount = 4)
+// ... write the body
+code.assemble()
+
+if (code.codeUnits <= budget) {
+    code.finish()
+} else {
+    code.abort() // nothing of the method is left in the file
+}
+```
+
 ## Full files
 
 A DEX file holds at most 65,536 method references, 65,536 field references and 65,535 types
@@ -40,6 +69,23 @@ and prototypes, and Dexter caps a file's code at 512 MiB. A definition that woul
 these throws `DexterFileFullException`. Like every `DexterException`, it rolls back the failed
 definition and leaves no method open, so the file still holds everything defined before it:
 `finish()` it and continue in a new file.
+
+The `Dexter` options can set lower id limits, to leave headroom in each file or to test what
+happens when one fills:
+
+```kotlin
+val dexter = Dexter {
+    maxTypes = 1_000
+    maxPrototypes = 1_000
+    maxFieldReferences = 5_000
+    maxMethodReferences = 5_000
+    maxStrings = 10_000
+}
+```
+
+`maxStrings` only binds in a file that uses `constString`, whose operand holds a 16 bit string
+index. A value outside the format's range throws `IllegalArgumentException` from the `Dexter`
+constructor.
 
 ## DEX versions
 

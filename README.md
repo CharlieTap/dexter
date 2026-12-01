@@ -49,11 +49,12 @@ greet.invoke(null, "Dexter") // "Hello, Dexter"
 # Documentation
 
 - [Getting started](docs/getting-started.md): files, classes and methods, from `Dexter` to bytes
-- [Classes and members](docs/classes.md): interfaces, constructors, fields and static initializers
+- [Classes and members](docs/classes.md): interfaces, constructors, static and instance fields, and static initializers
 - [Registers](docs/registers.md): where parameters live, wide values and register limits
 - [Instructions](docs/instructions.md): arithmetic, arrays, objects, fields, calls and method handles
 - [Control flow](docs/control-flow.md): labels, branches, switches and exception handlers
-- [Limits and versions](docs/limits.md): method size caps, full files and DEX versions
+- [Limits and versions](docs/limits.md): method size caps, measuring methods, full files and DEX versions
+- [Fragments](docs/fragments.md): building classes apart from a file, in parallel, and packing them into files
 
 ## License
 

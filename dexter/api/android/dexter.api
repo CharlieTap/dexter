@@ -97,6 +97,8 @@ public final class io/github/charlietap/dexter/ClassAccess$Companion {
 }
 
 public final class io/github/charlietap/dexter/ClassBuilder {
+	public final fun addInstanceField-oISzTZo (Lio/github/charlietap/dexter/DexField;I)V
+	public static synthetic fun addInstanceField-oISzTZo$default (Lio/github/charlietap/dexter/ClassBuilder;Lio/github/charlietap/dexter/DexField;IILjava/lang/Object;)V
 	public final fun addStaticField-oISzTZo (Lio/github/charlietap/dexter/DexField;I)V
 	public static synthetic fun addStaticField-oISzTZo$default (Lio/github/charlietap/dexter/ClassBuilder;Lio/github/charlietap/dexter/DexField;IILjava/lang/Object;)V
 	public final fun beginConstructor-3w-50OQ (Lio/github/charlietap/dexter/DexConstructor;III)Lio/github/charlietap/dexter/InstanceCodeEmitter;
@@ -123,6 +125,7 @@ public abstract class io/github/charlietap/dexter/CodeEmitter {
 	public final fun arrayGet-SM75J6s (IIII)V
 	public final fun arrayLength-o0ofCv0 (II)V
 	public final fun arrayPut-SM75J6s (IIII)V
+	public final fun assemble ()V
 	public final fun binary-EwqJuWI (IIII)V
 	public final fun binary-N-xQ0b4 (IIII)V
 	public final fun bind-EGuywww (J)V
@@ -151,6 +154,7 @@ public abstract class io/github/charlietap/dexter/CodeEmitter {
 	public final fun fillArrayData-WJj9sOc (I[S)V
 	public final fun fillArrayData-WJj9sOc (I[Z)V
 	public final fun finish ()V
+	public final fun getCodeUnits ()I
 	public final fun getField-CicF-ms (IILio/github/charlietap/dexter/DexField;)V
 	public final fun getStatic-WJj9sOc (ILio/github/charlietap/dexter/DexField;)V
 	public final fun goto-EGuywww (J)V
@@ -338,11 +342,16 @@ public final class io/github/charlietap/dexter/DexField {
 
 public final class io/github/charlietap/dexter/DexFile {
 	public final fun abort ()V
+	public final fun add (Lio/github/charlietap/dexter/DexFragment;)V
 	public final fun addClass-8dGIqfM (Lio/github/charlietap/dexter/ClassType;Lio/github/charlietap/dexter/ClassType;[Lio/github/charlietap/dexter/ClassType;ILjava/lang/String;)Lio/github/charlietap/dexter/ClassBuilder;
 	public static synthetic fun addClass-8dGIqfM$default (Lio/github/charlietap/dexter/DexFile;Lio/github/charlietap/dexter/ClassType;Lio/github/charlietap/dexter/ClassType;[Lio/github/charlietap/dexter/ClassType;ILjava/lang/String;ILjava/lang/Object;)Lio/github/charlietap/dexter/ClassBuilder;
 	public final fun addInterface (Lio/github/charlietap/dexter/ClassType;[Lio/github/charlietap/dexter/ClassType;Ljava/lang/String;)Lio/github/charlietap/dexter/InterfaceBuilder;
 	public static synthetic fun addInterface$default (Lio/github/charlietap/dexter/DexFile;Lio/github/charlietap/dexter/ClassType;[Lio/github/charlietap/dexter/ClassType;Ljava/lang/String;ILjava/lang/Object;)Lio/github/charlietap/dexter/InterfaceBuilder;
+	public final fun detach ()Lio/github/charlietap/dexter/DexFragment;
 	public final fun finish ()[B
+}
+
+public final class io/github/charlietap/dexter/DexFragment {
 }
 
 public final class io/github/charlietap/dexter/DexMethod {
@@ -429,8 +438,18 @@ public final class io/github/charlietap/dexter/DexterMethodTooLargeException : i
 }
 
 public final class io/github/charlietap/dexter/DexterOptions {
+	public final fun getMaxFieldReferences ()I
 	public final fun getMaxMethodCodeUnits ()I
+	public final fun getMaxMethodReferences ()I
+	public final fun getMaxPrototypes ()I
+	public final fun getMaxStrings ()I
+	public final fun getMaxTypes ()I
+	public final fun setMaxFieldReferences (I)V
 	public final fun setMaxMethodCodeUnits (I)V
+	public final fun setMaxMethodReferences (I)V
+	public final fun setMaxPrototypes (I)V
+	public final fun setMaxStrings (I)V
+	public final fun setMaxTypes (I)V
 }
 
 public final class io/github/charlietap/dexter/HandlerLabel {

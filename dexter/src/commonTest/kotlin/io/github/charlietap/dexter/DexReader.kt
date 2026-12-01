@@ -76,6 +76,7 @@ class DexReader(
         val superclass: String,
         val interfaces: List<String>,
         val staticFields: List<Member>,
+        val instanceFields: List<Member>,
         val directMethods: List<Member>,
         val virtualMethods: List<Member>,
         val sourceFile: String?,
@@ -113,7 +114,7 @@ class DexReader(
         }
         val source = u32(at + 16)
         val sourceFile = if (source == -1) null else strings[source]
-        ClassDef(types[u32(at)], u32(at + 4), types[u32(at + 8)], interfaces, lists[0], lists[2], lists[3], sourceFile)
+        ClassDef(types[u32(at)], u32(at + 4), types[u32(at + 8)], interfaces, lists[0], lists[1], lists[2], lists[3], sourceFile)
     }
 
     class CodeItem(

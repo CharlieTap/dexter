@@ -7,6 +7,7 @@ import io.github.charlietap.dexter.internal.code.ArrayDataTable
 import io.github.charlietap.dexter.internal.code.BranchRelaxer
 import io.github.charlietap.dexter.internal.code.CatchRanges
 import io.github.charlietap.dexter.internal.code.CodeTables
+import io.github.charlietap.dexter.internal.code.DetachedCode
 import io.github.charlietap.dexter.internal.code.MethodLabels
 import io.github.charlietap.dexter.internal.code.SwitchTable
 import io.github.charlietap.dexter.internal.code.putLongConditional
@@ -22,8 +23,9 @@ import io.github.charlietap.dexter.internal.putU64
  *
  * A method may use at most the smaller of its `begin` call's `maxCodeUnits` and
  * [DexterOptions.maxMethodCodeUnits]. As soon as Dexter knows it cannot fit, it aborts the method and
- * throws [DexterMethodTooLargeException]: from the instruction that takes it past the limit, or from
- * [finish] once switch and array payloads and branches widened to their long form are counted.
+ * throws [DexterMethodTooLargeException]: from the instruction that takes it past the limit, counting
+ * the switch and array payloads written so far, or from [assemble] or [finish] once payload alignment
+ * and branches widened to their long form are counted.
  */
 @DexterDsl
 public abstract class CodeEmitter internal constructor(
@@ -50,8 +52,13 @@ public abstract class CodeEmitter internal constructor(
     private var codeLimit = 0
     private var maxCodeUnits = 0
 
-    internal var isOpen = false
-        private set
+    private var acceptsCode = false
+    private var isAssembled = false
+    internal val isOpen: Boolean get() = acceptsCode || isAssembled
+
+    private var assembledUnits = 0
+    private var assembledRecord = 0
+    private var pendingPayloadUnits = 0L
     private var methodStart = 0
     private val poolMark = IntArray(Pools.MARK_SIZE)
     private val tableMark = IntArray(CodeTables.MARK_SIZE)
@@ -78,13 +85,54 @@ public abstract class CodeEmitter internal constructor(
     private val args = IntArray(6)
     private val words = IntArray(11)
 
-    internal val selfIndex: Int get() = registerCount - ins
+    internal val selfIndex: Int
+        get() {
+            checkOpen()
+            return registerCount - ins
+        }
+
+    /**
+     * The code units written so far, counting the switch and array payloads of the instructions already
+     * written. Never more than the method's final size, and equal to it after [assemble]. Throws
+     * [IllegalStateException] when no method is open.
+     */
+    public val codeUnits: Int
+        get() {
+            if (isAssembled) return assembledUnits
+            checkOpen()
+            return unit() + pendingPayloadUnits.toInt()
+        }
 
     internal fun clear() {
         pos = 0
         limit = 0
         tables.clear()
-        isOpen = false
+        acceptsCode = false
+        isAssembled = false
+    }
+
+    internal fun detach(): DetachedCode {
+        return tables.detach(arena, pos)
+    }
+
+    internal fun checkDetachedRoom(
+        code: DetachedCode,
+    ) {
+        if (pos.toLong() + code.bytes.size > MAX_ARENA) throw DexterFileFullException("Code exceeds ${MAX_ARENA ushr 20} MiB")
+    }
+
+    internal fun addDetached(
+        code: DetachedCode,
+        maps: Array<IntArray>,
+    ) {
+
+        val base = pos
+        val end = base + code.bytes.size
+        if (end > arena.size) arena = arena.copyOf(minOf(maxOf(arena.size * 2, end), MAX_ARENA))
+
+        code.bytes.copyInto(arena, base)
+        pos = end
+        tables.add(code, base, arena, maps)
     }
 
     internal fun begin(
@@ -130,17 +178,28 @@ public abstract class CodeEmitter internal constructor(
         lastInvokeEnd = -1
         terminatorEnd = -1
         this.maxCodeUnits = minOf(maxCodeUnits, config.maxMethodCodeUnits)
-        codeLimit = (methodStart + this.maxCodeUnits.toLong() * 2).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        pendingPayloadUnits = 0L
+        codeLimit = currentCodeLimit()
         limit = minOf(arena.size, codeLimit)
-        isOpen = true
+        acceptsCode = true
+    }
+
+    private fun currentCodeLimit(): Int {
+        val units = maxCodeUnits - pendingPayloadUnits
+        return (methodStart + units * 2).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
     }
 
     /**
-     * Throws [IllegalStateException], leaving the method open, if a label, catch range or
-     * handler is invalid, or [DexterMethodTooLargeException], aborting it, if it needs more code
-     * units than its limit, counting switch and array payloads and branches widened to their long form.
+     * Fixes the method's final code, as [finish] would, without adding it to its class, so [codeUnits] is its
+     * final size. The method stays open: it takes no more code, and its file and builders accept nothing
+     * until [finish], which can no longer fail, or [abort].
+     *
+     * Throws [IllegalStateException], leaving the method open and not assembled, if a label, catch range or
+     * handler is invalid; [DexterMethodTooLargeException], aborting it, if it needs more code units than
+     * its limit; [DexterFileFullException], aborting it, if the file's code is full.
      */
-    public fun finish() {
+    public fun assemble() {
+
         checkOpen()
         validate()
         val record = try {
@@ -149,22 +208,36 @@ public abstract class CodeEmitter internal constructor(
             abort()
             throw failure
         }
-        classes.addMember(memberClass, memberList, methodIndex, memberFlags, record)
-        classes.methodDefined.set(methodIndex)
+
+        assembledRecord = record
+        assembledUnits = unit()
         close()
+        isAssembled = true
     }
 
-    /** Discards the open method and its symbols. Does nothing when none is open. */
+    /**
+     * Adds the method to its class, assembling it first unless [assemble] already has. Throws as [assemble]
+     * does; after [assemble] it cannot fail.
+     */
+    public fun finish() {
+        if (!isAssembled) assemble()
+        classes.addMember(memberClass, memberList, methodIndex, memberFlags, assembledRecord)
+        classes.methodDefined.set(methodIndex)
+        isAssembled = false
+    }
+
+    /** Discards the open method and its symbols, even after [assemble]. Does nothing when none is open. */
     public fun abort() {
         if (!isOpen) return
         pos = methodStart
         tables.restore(tableMark)
         pools.restore(poolMark)
         close()
+        isAssembled = false
     }
 
     private fun close() {
-        isOpen = false
+        acceptsCode = false
         limit = 0
         registerCount = 0
         method = null
@@ -502,8 +575,7 @@ public abstract class CodeEmitter internal constructor(
         handle: DexMethodHandle,
     ) {
         val dstIndex = reg8(dst, 1, "constMethodHandle")
-        val index = intern { pools.methodHandle(handle) }
-        write(0xFE or (dstIndex shl 8), index)
+        reference(0xFE or (dstIndex shl 8), intern { pools.methodHandle(handle) }, Pools.KIND_METHOD_HANDLE)
         if (version < CONSTANT_HANDLE_VERSION) version = CONSTANT_HANDLE_VERSION
     }
 
@@ -620,6 +692,7 @@ public abstract class CodeEmitter internal constructor(
         elements: Int,
     ): Int {
         val arrayIndex = reg8(array, 1, "fillArrayData")
+        addPayload(ArrayDataTable.payloadUnits(width, elements))
         val site = unit()
         write(0x26 or (arrayIndex shl 8), 0, 0)
         return arrayData.add(site, width, elements)
@@ -1316,7 +1389,9 @@ public abstract class CodeEmitter internal constructor(
         targets: LabelTable,
     ) {
         val valueIndex = reg8(value, 1, "A switch")
-        write(switches.addPacked(unit(), targets, labels) or (valueIndex shl 8), 0, 0)
+        val opcode = switches.addPacked(unit(), targets, labels)
+        addPayload(switches.lastPayloadUnits().toLong())
+        write(opcode or (valueIndex shl 8), 0, 0)
     }
 
     /** Writes a packed or sparse switch, whichever is smaller, or nothing when [cases] is empty. */
@@ -1326,11 +1401,13 @@ public abstract class CodeEmitter internal constructor(
     ) {
         val valueIndex = reg8(value, 1, "A switch")
         val opcode = switches.addCases(unit(), cases, labels)
-        if (opcode >= 0) write(opcode or (valueIndex shl 8), 0, 0)
+        if (opcode < 0) return
+        addPayload(switches.lastPayloadUnits().toLong())
+        write(opcode or (valueIndex shl 8), 0, 0)
     }
 
     public fun returnVoid() {
-        check(!isOpen || returnKind == DexType.KIND_VOID) { "returnVoid in a method that returns a value" }
+        check(!acceptsCode || returnKind == DexType.KIND_VOID) { "returnVoid in a method that returns a value" }
         write(0x0E)
         terminatorEnd = unit()
     }
@@ -1474,6 +1551,14 @@ public abstract class CodeEmitter internal constructor(
         return at
     }
 
+    private fun addPayload(
+        units: Long,
+    ) {
+        pendingPayloadUnits += units
+        codeLimit = currentCodeLimit()
+        limit = minOf(arena.size, codeLimit)
+    }
+
     private fun growArena(
         end: Int,
     ) {
@@ -1523,7 +1608,7 @@ public abstract class CodeEmitter internal constructor(
         }
 
     private fun checkOpen() {
-        check(isOpen) { "Code used outside a method body" }
+        check(acceptsCode) { if (isAssembled) "The method has been assembled" else "Code used outside a method body" }
     }
 
     private fun reg8(

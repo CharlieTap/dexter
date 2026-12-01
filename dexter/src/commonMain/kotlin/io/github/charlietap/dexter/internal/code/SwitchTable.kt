@@ -46,12 +46,14 @@ internal class SwitchTable {
         if (caseCount == 0) return -1
         require(caseCount <= MAX_SIZE) { "A switch holds at most $MAX_SIZE cases: $caseCount" }
         val caseKeys = cases.keys
+        if (pairs.size < caseCount) pairs = pairs.grown(caseCount)
         var min = caseKeys[0]
         var max = min
-        for (case in 1 until caseCount) {
+        for (case in 0 until caseCount) {
             val key = caseKeys[case]
             if (key < min) min = key
             if (key > max) max = key
+            pairs[case] = (key.toLong() shl 32) or case.toLong()
         }
         val span = max.toLong() - min + 1
         return if (span <= MAX_SIZE && 4 + 2 * span <= 2 + 4L * caseCount) {
@@ -87,9 +89,6 @@ internal class SwitchTable {
         labels: MethodLabels,
     ): Int {
         val caseCount = cases.size
-        val caseKeys = cases.keys
-        if (pairs.size < caseCount) pairs = pairs.grown(caseCount)
-        for (case in 0 until caseCount) pairs[case] = (caseKeys[case].toLong() shl 32) or case.toLong()
         pairs.sort(0, caseCount)
         val start = reserve(caseCount)
         for (pair in 0 until caseCount) {
@@ -134,11 +133,19 @@ internal class SwitchTable {
     ): Int {
         if (count == 0) return 0
         var units = end and 1
-        for (switch in 0 until count) {
-            val size = switches[switch * 5 + 3]
-            units += if (switches[switch * 5 + 1] == PACKED) 4 + size * 2 else 2 + size * 4
-        }
+        for (switch in 0 until count) units += units(switch)
         return units
+    }
+
+    fun lastPayloadUnits(): Int {
+        return units(count - 1)
+    }
+
+    private fun units(
+        switch: Int,
+    ): Int {
+        val size = switches[switch * 5 + 3]
+        return if (switches[switch * 5 + 1] == PACKED) 4 + size * 2 else 2 + size * 4
     }
 
     fun writePayloads(
@@ -169,7 +176,7 @@ internal class SwitchTable {
                 for (entry in 0 until size) putU32(arena, targetsAt + entry * 4, labels.address(targets[start + entry]) - site)
             }
             putU32(arena, methodStart + site * 2 + 2, unit - site)
-            unit += if (switches[record + 1] == PACKED) 4 + size * 2 else 2 + size * 4
+            unit += units(switch)
         }
     }
 

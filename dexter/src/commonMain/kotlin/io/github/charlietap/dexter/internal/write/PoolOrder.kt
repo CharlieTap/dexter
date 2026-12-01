@@ -14,6 +14,7 @@ internal class PoolOrder {
     private val protos = Ordering()
     private val fields = Ordering()
     private val methods = Ordering()
+    private var methodHandles = IntArray(16)
     private var scratch = IntArray(64)
     private var counts = IntArray(64)
     private var stringValues = arrayOfNulls<String>(64)
@@ -95,7 +96,10 @@ internal class PoolOrder {
                 { protoMap[methodProto[it]] },
             )
         }
-        referenceMaps = arrayOf(typeMap, fieldMap, methodMap, protoMap, stringMap)
+        val handleCount = pools.methodHandles.size
+        methodHandles = methodHandles.atLeast(handleCount)
+        for (handle in 0 until handleCount) methodHandles[handle] = handle
+        referenceMaps = arrayOf(typeMap, fieldMap, methodMap, protoMap, stringMap, methodHandles)
     }
 
     fun string(

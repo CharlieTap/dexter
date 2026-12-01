@@ -3,6 +3,19 @@ package io.github.charlietap.dexter
 internal val T = ClassType("LT;")
 internal val OTHER = ClassType("LOther;")
 internal val THROWABLE = ClassType("Ljava/lang/Throwable;")
+internal val FRAGMENT = ClassType("LFragment;")
+
+enum class IdLimit(
+    val set: DexterOptions.(Int) -> Unit,
+    val most: Int,
+    val count: (DexReader) -> Int,
+) {
+    TYPES({ maxTypes = it }, 65535, { it.typeCount }),
+    PROTOTYPES({ maxPrototypes = it }, 65535, { it.protoCount }),
+    FIELDS({ maxFieldReferences = it }, 65536, { it.fieldCount }),
+    METHODS({ maxMethodReferences = it }, 65536, { it.methodCount }),
+    STRINGS({ maxStrings = it }, 65536, { it.stringCount }),
+}
 
 internal class Emitted(
     val reader: DexReader,
@@ -140,5 +153,18 @@ internal fun CodeEmitter.tryCatch(
         body()
     } finally {
         catchRange(start, boundLabel(), exception, handler)
+    }
+}
+
+internal fun Dexter.detach(
+    block: DexFile.() -> Unit,
+): DexFragment {
+    val file = beginFile()
+    try {
+        file.block()
+        return file.detach()
+    } catch (failure: Throwable) {
+        file.abort()
+        throw failure
     }
 }

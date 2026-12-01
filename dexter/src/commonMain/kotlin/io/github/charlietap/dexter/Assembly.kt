@@ -76,8 +76,30 @@ public class DexFile internal constructor(
         }
     }
 
+    /**
+     * Adds everything in [fragment] to this file, as if its classes and members had been defined here now,
+     * in the order they were defined in the file it was detached from. The bytes are the same as making
+     * those definitions directly. No method may be open, and builders taken from this file before stay usable.
+     *
+     * Throws [DexterFileFullException] if the file cannot hold it and [IllegalArgumentException] if the
+     * file already defines one of its classes. Either way the file is unchanged.
+     */
+    public fun add(
+        fragment: DexFragment,
+    ) {
+        dexter.addFragment(generation, fragment)
+    }
+
     /** Writes the file and returns its bytes. No method may be open. */
     public fun finish(): ByteArray = dexter.finishFile(generation)
+
+    /**
+     * Ends the file without writing it and returns everything defined in it as a [DexFragment]. No method
+     * may be open. The Dexter is ready for another file.
+     */
+    public fun detach(): DexFragment {
+        return dexter.detachFile(generation)
+    }
 
     /** Discards the file. Does nothing if it has already been finished or aborted. */
     public fun abort() {
@@ -95,10 +117,26 @@ public class ClassBuilder internal constructor(
 
     private val mark = IntArray(Pools.MARK_SIZE)
 
-    /** Adds [field] to the class straight away. */
+    /** Adds static [field] to the class straight away. */
     public fun addStaticField(
         field: DexField,
         access: MemberAccess = MemberAccess.Public,
+    ) {
+        addField(field, ClassTable.LIST_STATIC_FIELDS, access.flags or AccessFlags.STATIC)
+    }
+
+    /** Adds instance [field] to the class straight away. */
+    public fun addInstanceField(
+        field: DexField,
+        access: MemberAccess = MemberAccess.Public,
+    ) {
+        addField(field, ClassTable.LIST_INSTANCE_FIELDS, access.flags)
+    }
+
+    private fun addField(
+        field: DexField,
+        list: Int,
+        flags: Int,
     ) {
         checkUsable()
         require(field.owner == type) { "Field $field does not belong to $type" }
@@ -109,7 +147,7 @@ public class ClassBuilder internal constructor(
         try {
             val fieldIndex = pools.field(field)
             require(!classes.fieldDefined[fieldIndex]) { "Field $field is already defined" }
-            classes.addMember(index, ClassTable.LIST_STATIC_FIELDS, fieldIndex, access.flags or AccessFlags.STATIC, ClassTable.NO_CODE)
+            classes.addMember(index, list, fieldIndex, flags, ClassTable.NO_CODE)
             classes.fieldDefined.set(fieldIndex)
         } catch (failure: Throwable) {
             pools.restore(mark)

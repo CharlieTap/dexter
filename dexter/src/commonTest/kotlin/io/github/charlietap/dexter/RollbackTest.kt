@@ -36,6 +36,25 @@ private fun ClassBuilder.after() {
 
 private val EXPECTED: ByteArray by lazy { Dexter().assemble { before().after() } }
 
+private fun handles(
+    owner: ClassType,
+    from: Int,
+    until: Int,
+): DexFile.() -> Unit =
+    {
+        addClass(owner, DexType.Object).staticMethod(DexMethod(owner, "h", DexType.Void), MemberAccess.Public, 1) {
+            for (handle in from until until) {
+                val field = DexField(ClassType("LHandles;"), "f${handle / 2}", DexType.Int)
+                constMethodHandle(v(0), if (handle % 2 == 0) DexMethodHandle.staticGet(field) else DexMethodHandle.staticPut(field))
+            }
+            returnVoid()
+        }
+    }
+
+private val HANDLES_A = ClassType("LHandlesA;")
+private val HANDLES_B = ClassType("LHandlesB;")
+private val HANDLES_C = ClassType("LHandlesC;")
+
 @Burst
 class RollbackTest {
 
@@ -68,22 +87,22 @@ class RollbackTest {
 
         TYPES_FULL(DexterFileFullException::class, {
             staticMethod(B, MemberAccess.Public, 8) { returnValue(v(0)) }
-        }, { maxTypeIds = 4 }),
+        }, { maxTypes = 4 }),
         METHODS_FULL(DexterFileFullException::class, {
             staticMethod(B, MemberAccess.Public, 8) {
                 invokeStatic(HELPER, v(0))
                 returnValue(v(0))
             }
-        }, { maxMethodIds = 2 }),
+        }, { maxMethodReferences = 2 }),
         FIELDS_FULL(DexterFileFullException::class, {
             addStaticField(DexField(T, "x", DexType.Int))
-        }, { maxFieldIds = 0 }),
+        }, { maxFieldReferences = 0 }),
         STRINGS_FULL(DexterFileFullException::class, {
             staticMethod(B, MemberAccess.Public, 8) {
                 constString(v(0), "never")
                 returnValue(v(0))
             }
-        }, { maxStringIds = 4 }),
+        }, { maxStrings = 4 }),
         DUPLICATE(IllegalArgumentException::class, {
             staticMethod(A, MemberAccess.Public, 1) { returnVoid() }
         }),
@@ -151,11 +170,11 @@ class RollbackTest {
         val call: CodeEmitter.() -> Unit,
         val options: DexterOptions.() -> Unit,
     ) {
-        METHODS({ invokeStatic(DexMethod(ELSEWHERE, "h", DexType.Void)) }, { maxMethodIds = 1 }),
+        METHODS({ invokeStatic(DexMethod(ELSEWHERE, "h", DexType.Void)) }, { maxMethodReferences = 1 }),
 
         // Elsewhere's type fits but J does not, so the type interned part way must be undone.
-        TYPES_PART_WAY({ invokeStatic(DexMethod(ELSEWHERE, "h", DexType.Void, DexType.Long), v(0)) }, { maxTypeIds = 4 }),
-        FIELDS({ getStatic(v(0), DexField(ELSEWHERE, "x", DexType.Int)) }, { maxFieldIds = 0 }),
+        TYPES_PART_WAY({ invokeStatic(DexMethod(ELSEWHERE, "h", DexType.Void, DexType.Long), v(0)) }, { maxTypes = 4 }),
+        FIELDS({ getStatic(v(0), DexField(ELSEWHERE, "x", DexType.Int)) }, { maxFieldReferences = 0 }),
     }
 
     @Test
@@ -180,6 +199,140 @@ class RollbackTest {
         ignoringFailure { case.call(code) }
 
         assertFailsWith<IllegalStateException> { code.finish() }
+    }
+
+    enum class FragmentFailure(
+        val exception: KClass<out Throwable>,
+        val define: DexFile.() -> Unit,
+        val options: DexterOptions.() -> Unit = {},
+        val fill: DexFile.() -> Unit = {},
+    ) {
+        TYPES_FULL(DexterFileFullException::class, {
+            addClass(FRAGMENT, DexType.Object)
+        }, { maxTypes = 3 }),
+        PROTOTYPES_FULL(DexterFileFullException::class, {
+            addClass(FRAGMENT, DexType.Object).staticMethod(DexMethod(FRAGMENT, "m", DexType.Void, DexType.Int), MemberAccess.Public, 1) {
+                returnVoid()
+            }
+        }, { maxPrototypes = 1 }),
+        FIELDS_FULL(DexterFileFullException::class, {
+            addClass(FRAGMENT, DexType.Object).addStaticField(DexField(FRAGMENT, "x", DexType.Int))
+        }, { maxFieldReferences = 0 }),
+        METHODS_FULL(DexterFileFullException::class, {
+            addClass(FRAGMENT, DexType.Object).staticMethod(DexMethod(FRAGMENT, "m", DexType.Void), MemberAccess.Public, 0) {
+                invokeStatic(DexMethod(ELSEWHERE, "h", DexType.Void))
+                returnVoid()
+            }
+        }, { maxMethodReferences = 2 }),
+        STRINGS_FULL(DexterFileFullException::class, {
+            addClass(FRAGMENT, DexType.Object).staticMethod(DexMethod(FRAGMENT, "m", DexType.Void), MemberAccess.Public, 1) {
+                constString(v(0), "never")
+                returnVoid()
+            }
+        }, { maxStrings = 6 }),
+        METHOD_HANDLES_FULL(
+            DexterFileFullException::class,
+            handles(HANDLES_B, 65_525, 65_540),
+            fill = handles(HANDLES_A, 0, 65_530),
+        ),
+        DUPLICATE(IllegalArgumentException::class, {
+            addClass(FRAGMENT, DexType.Object)
+            addClass(T, DexType.Object)
+        }),
+        DUPLICATE_IN_A_FILE_FULL_OF_TYPES(IllegalArgumentException::class, {
+            addClass(FRAGMENT, DexType.Object)
+            addClass(T, DexType.Object)
+        }, { maxTypes = 3 }),
+        DUPLICATE_IN_A_FILE_FULL_OF_FIELDS(IllegalArgumentException::class, {
+            addClass(T, DexType.Object).addStaticField(DexField(T, "x", DexType.Int))
+        }, { maxFieldReferences = 0 }),
+    }
+
+    @Test
+    fun `a failed add leaves the file as it was`(
+        case: FragmentFailure,
+    ) {
+        val fragment = Dexter().detach(case.define)
+        var thrown: Throwable? = null
+
+        val bytes = Dexter(case.options).assemble {
+            case.fill(this)
+            val builder = before()
+            thrown = runCatching { add(fragment) }.exceptionOrNull()
+            builder.after()
+        }
+
+        assertEquals(case.exception, thrown?.let { it::class })
+        val expected = Dexter().assemble {
+            case.fill(this)
+            before().after()
+        }
+        assertContentEquals(expected, bytes)
+    }
+
+    @Test
+    fun `a fragment that fills the method handles exactly is added after one that failed`() {
+        val filled = Dexter().detach(handles(HANDLES_A, 0, 65_530))
+        val over = Dexter().detach(handles(HANDLES_B, 65_525, 65_540))
+        val last = Dexter().detach(handles(HANDLES_C, 65_529, 65_536))
+
+        val bytes = Dexter().assemble {
+            add(filled)
+            assertFailsWith<DexterFileFullException> { add(over) }
+            add(last)
+        }
+
+        val expected = Dexter().assemble {
+            handles(HANDLES_A, 0, 65_530)()
+            handles(HANDLES_C, 65_529, 65_536)()
+        }
+        assertContentEquals(expected, bytes)
+        assertEquals(65_536, DexReader(bytes).methodHandles.size)
+    }
+
+    @Test
+    fun `a fragment that uses const string fails on a file already over the string limit`() {
+        val fragment = Dexter().detach {
+            addClass(FRAGMENT, DexType.Object).staticMethod(DexMethod(FRAGMENT, "a", DexType.Void), MemberAccess.Public, 1) {
+                constString(v(0), "a")
+                returnVoid()
+            }
+        }
+        val before: DexFile.() -> Unit = {
+            addClass(T, DexType.Object).staticMethod(DexMethod(T, "m", DexType.Void), MemberAccess.Public, 0) {
+                invokeStatic(DexMethod(FRAGMENT, "a", DexType.Void))
+                returnVoid()
+            }
+        }
+        var thrown: Throwable? = null
+
+        val bytes = Dexter { maxStrings = 5 }.assemble {
+            before()
+            thrown = runCatching { add(fragment) }.exceptionOrNull()
+        }
+
+        assertEquals(DexterFileFullException::class, thrown?.let { it::class })
+        assertContentEquals(Dexter().assemble(before), bytes)
+    }
+
+    @Test
+    fun `a fragment's strings count against the limit of a file that uses const string`() {
+        val fragment = Dexter().detach { addClass(FRAGMENT, DexType.Object) }
+        val before: DexFile.() -> Unit = {
+            addClass(T, DexType.Object).staticMethod(DexMethod(T, "m", DexType.Void), MemberAccess.Public, 1) {
+                constString(v(0), "x")
+                returnVoid()
+            }
+        }
+        var thrown: Throwable? = null
+
+        val bytes = Dexter { maxStrings = 5 }.assemble {
+            before()
+            thrown = runCatching { add(fragment) }.exceptionOrNull()
+        }
+
+        assertEquals(DexterFileFullException::class, thrown?.let { it::class })
+        assertContentEquals(Dexter().assemble(before), bytes)
     }
 
     @Test
@@ -219,14 +372,14 @@ class RollbackTest {
 
     @Test
     fun `a file without const string ignores the string limit`() {
-        val bytes = Dexter { maxStringIds = 1 }.assemble { before().after() }
+        val bytes = Dexter { maxStrings = 1 }.assemble { before().after() }
 
         assertContentEquals(EXPECTED, bytes)
     }
 
     @Test
     fun `strings added after a const string count against the limit`() {
-        val dexter = Dexter { maxStringIds = 20 }
+        val dexter = Dexter { maxStrings = 20 }
 
         assertFailsWith<DexterFileFullException> {
             emit(dexter = dexter) {
